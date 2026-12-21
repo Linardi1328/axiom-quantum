@@ -32,6 +32,8 @@ BLOCK = [
     "rm -rf .claude", "rm -rf githooks", "mv .claude /tmp/x", "rm -rf ${HOME}/Documents", "rm -rf $HOME/x",
     "rm -rf $UNSET_DIR/", "git commit -n -m x", "git commit -nm x", "git push -uf origin feature", "git push -fu origin feature",
     "cd $HOME && rm -rf Documents", "cd ${HOME} && rm -rf x", "git commit --no-verif -m x", "git push --forc origin f",
+    "cd .claude\nrm settings.json", "cd .claude/hooks && rm guard.py", "cd githooks && mv pre-push /tmp/p",
+    "git push --mirror origin", "find ~ -delete", "HUSKY=0 git commit -n -m x", "git push --for''ce origin f",
 ]
 ALLOW = [
     "pytest -q", "ruff check .", "git status", "git push origin feature/x",
@@ -50,7 +52,7 @@ ALLOW = [
     "pip install -r requirements.txt 2>&1", "pytest -q > /tmp/out.txt 2>&1", "(cd src && ls)",
     "pip install -e \".[dev]\"\npytest -q", "cat .env.example > .env.example.bak",
     "git commit -am 'tidy'", "git merge -n feature", "git push --follow-tags origin feature/x", "ls .claude", "git status .claude",
-    "rm -rf ./build/cache", "git commit -m 'note: -n flag docs'",
+    "rm -rf ./build/cache", "git commit -m 'note: -n flag docs'", "cd .claude && cat settings.json", "find . -name '*.pyc' -delete",
 ]
 
 def run(cmd, cwd):

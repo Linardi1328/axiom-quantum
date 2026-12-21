@@ -33,6 +33,8 @@ RULES = [
     ("force push", r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s--for(c(e)?)?(?=[\s=;&|)]|$)|\s--force\b|\s-[a-zA-Z]*f[a-zA-Z]*\b|--force-with-lease|\s\+\S+)"),
     ("push to main/master", r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s|:|refs/heads/)(main|master)(\s|$|[;&|)])"),
     ("skip git hooks", r"--no-v(e(r(i(f(y)?)?)?)?)?(?=[\s=;&|)]|$)|\bcore\.hooksPath\b"),
+    ("mirror push", r"\bgit\b[^|;&]*\bpush\b[^|;&]*\s--mirror\b"),
+    ("delete outside the repo", r"\bfind\s+(/|~|\$\{?HOME\}?|\.\.)[^|;&]*\s-delete\b"),
     ("hard reset to remote", r"\bgit\s+reset\s+--hard\s+(origin|upstream)/"),
     # Live money and brokers
     ("live broker endpoint", r"(?<!paper-)api\.alpaca\.markets"),
@@ -154,6 +156,35 @@ def delete_outside_project(command, project_dir, cwd=None):
     return False
 
 
+def touch_guardrails_after_cd(command, project_dir, cwd=None):
+    """rm/mv/cp/unlink/truncate/chmod of a path inside .claude/ or githooks/, following cd."""
+    if not project_dir:
+        return False
+    cur = cwd or project_dir
+    protected = [os.path.join(project_dir, d) for d in GUARD_DIRS]
+    for seg in segments(command):
+        w = words(strip_redirects(seg))
+        moved = follow_cd(w, cur)
+        if moved is not None:
+            cur = moved
+            continue
+        while w and re.match(r"^\w+=", w[0]):
+            w = w[1:]
+        if w[:1] == ["sudo"]:
+            w = w[1:]
+        if not w or os.path.basename(w[0]) not in ("rm", "mv", "cp", "unlink", "truncate", "chmod", "ln", "install", "touch"):
+            continue
+        for arg in w[1:]:
+            if arg.startswith("-"):
+                continue
+            target = os.path.expanduser(os.path.expandvars(arg))
+            if not os.path.isabs(target):
+                target = os.path.join(cur, target)
+            if any(under(target, d) for d in protected):
+                return True
+    return False
+
+
 def bare_push_from_main(command, cwd):
     """`git push` / `git push origin` with no branch named, while main or master is checked out."""
     cur = cwd
@@ -191,6 +222,8 @@ def commit_skips_hooks(command):
     takes_value = set("mFCcSt")
     for seg in segments(command):
         w = words(strip_redirects(seg))
+        while w and re.match(r"^\w+=", w[0]):
+            w = w[1:]
         if len(w) < 2 or w[0] != "git":
             continue
         rest = w[1:]
@@ -218,7 +251,7 @@ def commit_skips_hooks(command):
 def check(command, config, project_dir=None, cwd=None):
     if delete_outside_project(command, project_dir, cwd):
         return "delete outside the repo"
-    if redirect_into_guardrails(command, project_dir, cwd):
+    if redirect_into_guardrails(command, project_dir, cwd) or touch_guardrails_after_cd(command, project_dir, cwd):
         return "edit the guardrails"
     if bare_push_from_main(command, cwd or project_dir):
         return "push to main/master"
@@ -232,6 +265,7 @@ def check(command, config, project_dir=None, cwd=None):
     allowed = [re.compile(p, re.I) for p in config.get("allow_patterns", [])]
     if any(a.search(command) for a in allowed):
         return None
+    command = re.sub(r"''|\"\"", "", command)  # --for''ce -> --force
     plain = strip_redirects(command)
     # Redirections can look like package or branch names, so these rules read the command
     # without them. Every other rule reads both forms, so a filename in a redirect

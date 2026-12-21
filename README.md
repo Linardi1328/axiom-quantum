@@ -643,7 +643,7 @@ The Axiom-specific Phase 7 module provides human-requested validation sessions, 
 
 ## Agent Guardrails
 
-This repository carries the R&E guardrails kit (v1.5). It catches mistakes by coding agents
+This repository carries the R&E guardrails kit (v1.6). It catches mistakes by coding agents
 and people; it is not a defence against someone determined to get round it.
 
 - `.claude/settings.json` and `.claude/hooks/guard.py` apply to Claude Code sessions. They block
@@ -654,6 +654,8 @@ and people; it is not a defence against someone determined to get round it.
   clone, and a worktree on a branch without `githooks/` gets no hooks.
 - v1.5 closes gaps in v1.4: `${HOME}` and `cd $HOME` deletes, removing `.claude` or `githooks`,
   `git commit -n`, and shortened or combined force and no-verify flags.
+- v1.6 also blocks editing guard files after `cd`, mirror pushes, `find` deletes outside the
+  repository and a few disguised forms of the commands above.
 - Check the Claude Code hook with `python3 .claude/hooks/test_guard.py`.
 - `python -m pip install --upgrade pip` is blocked for agents on purpose. Rule changes are made
   by the owner in `.claude/hooks/guard-config.json`.
