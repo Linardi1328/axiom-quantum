@@ -72,6 +72,8 @@ skip_covered = true
 target-version = "py312"
 line-length = 100
 src = ["src", "tests"]
+# The vendored R&E guardrails kit is kept identical across repositories.
+extend-exclude = [".claude"]
 
 [tool.ruff.lint]
 select = [

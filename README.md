@@ -640,3 +640,18 @@ required.
 The Axiom-specific Phase 7 module provides human-requested validation sessions, six synthetic safety fixtures, explicit operator-attested paper pilot observations, append-only lineage-checked memory, an XNYS session-counting operational assessment, and a deterministic checksum-verified audit report. See [Phase 7 governing specification](docs/AQ_PHASE_07_SUPERVISED_PAPER_VALIDATION_SPEC.md) and [completion contract](docs/AQ_PHASE_07_COMPLETION_SPEC.md).
 
 **No automatic trading permission follows from these features.** Software delivery and owner-run real Alpaca paper-broker validation are separate. CI tests use fakes and do not constitute broker-authenticated sessions; operator-provided receipt digests are not independently verified. Phase 7's operational verdict is permanently `NO_GO` pending a separate owner-reviewed pilot and formal go/no-go. No approved paper model exists, and no unattended or live trading is authorized.
+
+## Agent Guardrails
+
+This repository carries the R&E guardrails kit (v1.4). It catches mistakes by coding agents
+and people; it is not a defence against someone determined to get round it.
+
+- `.claude/settings.json` and `.claude/hooks/guard.py` apply to Claude Code sessions. They block
+  deploys, pushes to `main`, force pushes, live-broker and live-key use, reading `.env` files,
+  software installs and recursive deletes outside the repository. Paper endpoints stay allowed.
+- `githooks/pre-push` and `githooks/pre-commit` apply to every agent and person once switched on
+  in a clone: `git config core.hooksPath githooks`. The setting is shared by all worktrees of the
+  clone, and a worktree on a branch without `githooks/` gets no hooks.
+- Check the Claude Code hook with `python3 .claude/hooks/test_guard.py`.
+- `python -m pip install --upgrade pip` is blocked for agents on purpose. Rule changes are made
+  by the owner in `.claude/hooks/guard-config.json`.
