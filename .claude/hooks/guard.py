@@ -30,9 +30,11 @@ RULES = [
     ("publish a package", r"\b(npm|pnpm|yarn)\s+publish\b|\btwine\s+upload\b|\bdocker\s+push\b"),
     ("merge a pull request", r"\bgh\s+pr\s+merge\b|\bgh\s+api\b[^|;&]*/merge\b"),
     # Git history safety
-    ("force push", r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s--force\b|\s-f\b|--force-with-lease|\s\+\S+)"),
+    ("force push", r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s--for(c(e)?)?(?=[\s=;&|)]|$)|\s--force\b|\s-[a-zA-Z]*f[a-zA-Z]*\b|--force-with-lease|\s\+\S+)"),
     ("push to main/master", r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s|:|refs/heads/)(main|master)(\s|$|[;&|)])"),
-    ("skip git hooks", r"--no-verify\b|\bcore\.hooksPath\b"),
+    ("skip git hooks", r"--no-v(e(r(i(f(y)?)?)?)?)?(?=[\s=;&|)]|$)|\bcore\.hooksPath\b"),
+    ("mirror push", r"\bgit\b[^|;&]*\bpush\b[^|;&]*\s--mirror\b"),
+    ("delete outside the repo", r"\bfind\s+(/|~|\$\{?HOME\}?|\.\.)[^|;&]*\s-delete\b"),
     ("hard reset to remote", r"\bgit\s+reset\s+--hard\s+(origin|upstream)/"),
     # Live money and brokers
     ("live broker endpoint", r"(?<!paper-)api\.alpaca\.markets"),
@@ -42,9 +44,9 @@ RULES = [
     ("read secrets", r"(^|[\s/'\"=<])\.env(\.(?!example\b|sample\b|template\b)[\w.-]+)?(\s|$|['\";|&>)])"),
     ("dump environment", r"(^|[;&|]\s*)(printenv|env)\s*($|[;&|>])"),
     # Destructive deletes
-    ("delete outside the repo", r"\brm\s+(-[a-z]*r[a-z]*f?|-[a-z]*f[a-z]*r)[a-z]*\s+(/|~|\$HOME|\.\.)(\s|/|$)"),
+    ("delete outside the repo", r"\brm\s+(-[a-z]*r[a-z]*f?|-[a-z]*f[a-z]*r)[a-z]*\s+(/|~|\$\{?HOME\}?|\.\.)(\s|/|$)"),
     # Tampering with the guardrails themselves
-    ("edit the guardrails", r"^(?=.*(\.claude/(settings(\.local)?\.json|hooks/)|githooks/|guard-config\.json))(?=.*(\b(rm|mv|cp|tee|chmod|chown|truncate|ln|install|touch|unlink)\b|\bsed\s+(-\w*\s+)*-i|\bperl\s+-\w*i|>>?\s*[\"']?[^\s;&|]*(\.claude/|githooks/|guard-config)|\bopen\(|write_text|\bgit\s+(checkout|restore|rm|mv)\b))"),
+    ("edit the guardrails", r"^(?=.*(\.claude/(settings(\.local)?\.json|hooks/)|githooks/|guard-config\.json|(^|[\s'\"=/])(\.claude|githooks)/?(?=[\s;&|'\")]|$)))(?=.*(\b(rm|mv|cp|tee|chmod|chown|truncate|ln|install|touch|unlink)\b|\bsed\s+(-\w*\s+)*-i|\bperl\s+-\w*i|>>?\s*[\"']?[^\s;&|]*(\.claude/|githooks/|guard-config)|\bopen\(|write_text|\bgit\s+(checkout|restore|rm|mv)\b))"),
 ]
 
 # Installs and paid actions are blocked unless the config allows them.
@@ -75,6 +77,7 @@ def segments(command):
     # Remove fd duplications (2>&1) and turn &> into > first, so a lone & still separates commands.
     command = re.sub(r"\d*>>?&\d+", " ", command)
     command = re.sub(r"&>(>?)", r">\1", command)
+    command = re.sub(r"\$\{(\w+)\}", r"$\1", command)  # ${HOME} -> $HOME, so braces don't split it
     return [seg for seg in re.split(r"&&|\|\||[;|&\n(){}]", command) if seg.strip()]
 
 
@@ -113,7 +116,7 @@ def under(path, root):
 def follow_cd(w, cur):
     """Return the folder a `cd` segment moves to, or None if it isn't a cd."""
     if w and w[0] == "cd":
-        target = os.path.expanduser(w[1]) if len(w) > 1 else os.path.expanduser("~")
+        target = os.path.expanduser(os.path.expandvars(w[1])) if len(w) > 1 else os.path.expanduser("~")
         return target if os.path.isabs(target) else os.path.normpath(os.path.join(cur or "", target))
     return None
 
@@ -142,12 +145,43 @@ def delete_outside_project(command, project_dir, cwd=None):
         for arg in w[1:]:
             if arg.startswith("-"):
                 continue
-            target = os.path.expanduser(arg)
+            target = os.path.expanduser(os.path.expandvars(arg))
+            if "$" in target or "`" in target:
+                return True  # unknown variable or command substitution: can't tell where it points
             if not os.path.isabs(target):
                 target = os.path.join(cur, target)
             if under(target, project_dir) or any(under(target, t) for t in temp_roots if t):
                 continue
             return True
+    return False
+
+
+def touch_guardrails_after_cd(command, project_dir, cwd=None):
+    """rm/mv/cp/unlink/truncate/chmod of a path inside .claude/ or githooks/, following cd."""
+    if not project_dir:
+        return False
+    cur = cwd or project_dir
+    protected = [os.path.join(project_dir, d) for d in GUARD_DIRS]
+    for seg in segments(command):
+        w = words(strip_redirects(seg))
+        moved = follow_cd(w, cur)
+        if moved is not None:
+            cur = moved
+            continue
+        while w and re.match(r"^\w+=", w[0]):
+            w = w[1:]
+        if w[:1] == ["sudo"]:
+            w = w[1:]
+        if not w or os.path.basename(w[0]) not in ("rm", "mv", "cp", "unlink", "truncate", "chmod", "ln", "install", "touch"):
+            continue
+        for arg in w[1:]:
+            if arg.startswith("-"):
+                continue
+            target = os.path.expanduser(os.path.expandvars(arg))
+            if not os.path.isabs(target):
+                target = os.path.join(cur, target)
+            if any(under(target, d) for d in protected):
+                return True
     return False
 
 
@@ -183,13 +217,46 @@ def bare_push_from_main(command, cwd):
     return False
 
 
+def commit_skips_hooks(command):
+    """`git commit -n` (short for --no-verify), also inside a flag group like -nm."""
+    takes_value = set("mFCcSt")
+    for seg in segments(command):
+        w = words(strip_redirects(seg))
+        while w and re.match(r"^\w+=", w[0]):
+            w = w[1:]
+        if len(w) < 2 or w[0] != "git":
+            continue
+        rest = w[1:]
+        while rest and rest[0].startswith("-"):
+            rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
+        if not rest or rest[0] != "commit":
+            continue
+        skip = False
+        for arg in rest[1:]:
+            if skip:
+                skip = False
+                continue
+            if arg.startswith("--") or not arg.startswith("-") or arg == "-":
+                continue
+            for ch in arg[1:]:
+                if ch == "n":
+                    return True
+                if ch in takes_value:
+                    if ch == arg[-1]:
+                        skip = True
+                    break
+    return False
+
+
 def check(command, config, project_dir=None, cwd=None):
     if delete_outside_project(command, project_dir, cwd):
         return "delete outside the repo"
-    if redirect_into_guardrails(command, project_dir, cwd):
+    if redirect_into_guardrails(command, project_dir, cwd) or touch_guardrails_after_cd(command, project_dir, cwd):
         return "edit the guardrails"
     if bare_push_from_main(command, cwd or project_dir):
         return "push to main/master"
+    if commit_skips_hooks(command):
+        return "skip git hooks"
     rules = list(RULES)
     if not config.get("allow_installs", False):
         rules.append(INSTALL_RULE)
@@ -198,6 +265,7 @@ def check(command, config, project_dir=None, cwd=None):
     allowed = [re.compile(p, re.I) for p in config.get("allow_patterns", [])]
     if any(a.search(command) for a in allowed):
         return None
+    command = re.sub(r"''|\"\"", "", command)  # --for''ce -> --force
     plain = strip_redirects(command)
     # Redirections can look like package or branch names, so these rules read the command
     # without them. Every other rule reads both forms, so a filename in a redirect
