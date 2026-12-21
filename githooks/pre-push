@@ -1,0 +1,20 @@
+#!/bin/sh
+# R&E guardrail: works for every agent (Claude Code, Codex, Antigravity) and people.
+# Blocks pushes to main/master and any push that rewrites history.
+z40=0000000000000000000000000000000000000000
+while read local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      echo "Blocked by R&E guardrails: pushing to ${remote_ref#refs/heads/} needs Richie's approval. Push a branch and open a PR." >&2
+      exit 1 ;;
+  esac
+  if [ "$local_sha" = "$z40" ]; then
+    echo "Blocked by R&E guardrails: deleting the remote branch ${remote_ref#refs/heads/} needs Richie's approval." >&2
+    exit 1
+  fi
+  if [ "$remote_sha" != "$z40" ] && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "Blocked by R&E guardrails: this push rewrites history on ${remote_ref#refs/heads/} (force push)." >&2
+    exit 1
+  fi
+done
+exit 0

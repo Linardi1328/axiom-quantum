@@ -1,0 +1,16 @@
+#!/bin/sh
+# R&E guardrail: stop secrets and live keys from being committed.
+files=$(git diff --cached --name-only --diff-filter=ACM)
+for f in $files; do
+  case "$f" in
+    .env|*/.env|.env.*|*/.env.*)
+      case "$f" in *.example|*.sample|*.template) ;; *)
+        echo "Blocked by R&E guardrails: $f looks like a secrets file. Don't commit it." >&2; exit 1 ;;
+      esac ;;
+  esac
+done
+if git diff --cached -U0 --diff-filter=ACM | grep -E '^\+' | grep -Eq '(sk_live_[0-9A-Za-z]{10,}|rk_live_[0-9A-Za-z]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{30,}|xox[baprs]-[0-9A-Za-z-]{10,})'; then
+  echo "Blocked by R&E guardrails: the staged changes contain what looks like a live key or private key." >&2
+  exit 1
+fi
+exit 0
